@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.0.0</Version>
+    <Authors>HidDeN</Authors>
+    <GameDir Condition="'$(GameDir)' == ''">G:\SteamLibrary\steamapps\common\Megabonk</GameDir>
+    <Loader>$(GameDir)\BepInEx</Loader>
+    <Interop>$(Loader)\interop</Interop>
+  </PropertyGroup>
+  <Target Name="CheckGame" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Interop)\Assembly-CSharp.dll')" Text="Inicie o MegaBonk uma vez com BepInEx 6 IL2CPP x64. Confira a propriedade GameDir." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="$(Loader)\core\BepInEx.Core.dll;$(Loader)\core\BepInEx.Unity.IL2CPP.dll;$(Loader)\core\BepInEx.Unity.Common.dll;$(Loader)\core\Il2CppInterop.Runtime.dll;$(Loader)\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(Interop)\Assembly-CSharp.dll;$(Interop)\Il2Cppmscorlib.dll;$(Interop)\Il2CppSystem*.dll;$(Interop)\UnityEngine.*Module.dll;$(Interop)\com.rlabrecque.steamworks.net.dll;$(Interop)\UnityEngine.UI.dll;$(Interop)\Unity.TextMeshPro.dll" Private="false" />
+  </ItemGroup>
+</Project>
