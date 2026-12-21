@@ -87,6 +87,8 @@ namespace MegaBonkMP
         public string Status => "Closed";
         public ulong[] Members = [1, 2, 3, 4];
         public event Action<ulong, byte[]>? Packet;
+        public Func<bool>? CanTakeOver;
+        public string Name(ulong id) => id.ToString();
         public List<(ulong Peer, byte[] Bytes)> Sent { get; } = new();
         public void Deliver(ulong peer, byte[] data) => Packet?.Invoke(peer, data);
         public bool Linked(ulong id) => Connected && Members.Contains(id);
@@ -116,13 +118,21 @@ namespace MegaBonkMP
             internal static int Open { get; private set; }
             public Pair() => Open++;
             public void Dispose() => Open--;
+            // A connected socket pair delivers exactly what was sent.
+            internal byte[] ToHost(byte[] data, bool reliable = false) => data;
+            internal byte[] ToPeer(byte[] data, bool reliable) => data;
         }
     }
 
     internal static partial class Coop
     {
         internal static bool BotVisible { get; private set; }
-        static void UpdateBotAvatar(SteamLoopback.Pair pair) => BotVisible = true;
+        // The bot's body appears once the host has admitted it (Resume).
+        static void UpdateBotAvatar() => BotVisible = true;
+        static readonly System.Random botRoute = new(7);
+        const byte Position = 10, Choice = 11, Death = 12, Door = 13;
+        static readonly Dictionary<ulong, object> targets = new();
+        static readonly HashSet<ulong> dead = new();
         static void ClearBotAvatar() => BotVisible = false;
         static bool Dead => false;
         static bool ChoosingNow => false;
@@ -153,12 +163,15 @@ namespace MegaBonkMP
         public static void Manifest() { }
         public static void Clear() { }
         public static void Receive(ulong peer, byte kind, BinaryReader r) { }
+        public static void TakeOver() { }
     }
     internal static class Enemies
     {
         public static void Clear() { }
         public static void Tick() { }
         public static void RefreshSpawns() { }
+        public static void Adopt() { }
+        public static void DropReplicas() { }
         public static void Receive(ulong peer, byte kind, BinaryReader r) { }
     }
 }

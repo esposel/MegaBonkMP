@@ -35,6 +35,14 @@ public sealed class CoopFlowTests : IDisposable
         return stream.ToArray();
     }
 
+    // The protocol bot joins over several frames: Selected, BeginMap,
+    // StageReady, then Resume. Each reply is read on the bot's next tick.
+    static void TickUntilBotVisible()
+    {
+        for (int i = 0; i < 6 && !Coop.BotVisible; i++) Coop.Tick();
+        Assert.True(Coop.BotVisible);
+    }
+
     static void EnterStage()
     {
         Coop.SceneStarted();
@@ -248,7 +256,8 @@ public sealed class CoopFlowTests : IDisposable
         EnterStage();
         Assert.False(Coop.BotOnline);
         Coop.Tick(toggleBot: true);
-        Assert.True(Coop.BotOnline && Coop.BotVisible);
+        Assert.True(Coop.BotOnline);
+        TickUntilBotVisible();
         Assert.Equal(1, SteamLoopback.Pair.Open);
         Assert.Equal(1, Coop.Room.Occupied);
         Assert.Empty(Coop.Room.Sent);
@@ -268,13 +277,11 @@ public sealed class CoopFlowTests : IDisposable
         new MapSelectionUi().StartMap();
         Coop.Tick();
         EnterStage();
-        Coop.Tick();
-        Assert.True(Coop.BotVisible);
+        TickUntilBotVisible();
         Assert.True(Coop.NextStage(false));
         Assert.False(Coop.BotVisible);
         EnterStage();
-        Coop.Tick();
-        Assert.True(Coop.BotVisible);
+        TickUntilBotVisible();
         Coop.Room.Members = [1, 2, 3, 4];
         Coop.Tick();
         Assert.False(Coop.BotOnline || Coop.BotVisible);
@@ -346,7 +353,9 @@ public sealed class CoopFlowTests : IDisposable
         host.Deliver(2, Packet(3, 3, 42));
         host.Deliver(2, Packet(3, 3, 42));
         Assert.All(host.Sent, entry => Assert.Equal(2UL, entry.Peer));
-        Assert.Equal(new byte[] { 2, 5, 5, 4, 23 }, host.Sent.Select(p => p.Bytes[8]));
+        // A repeated StageReady gets Resume again (a guest that lost contact
+        // rejoins), but the chest manifest snapshot (23) is still sent once.
+        Assert.Equal(new byte[] { 2, 5, 5, 4, 23, 4 }, host.Sent.Select(p => p.Bytes[8]));
         Assert.Equal(0, host.Sent[1].Bytes[9]);
         Assert.Equal(1, host.Sent[2].Bytes[9]);
 
