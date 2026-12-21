@@ -14,9 +14,14 @@ internal static class ChoiceHooks
 {
     internal static bool Choosing => Coop.Active && Coop.ChoosingNow;
 
+    internal static void RestoreCursor()
+    {
+        if (!Choosing) WindowManager.RefreshCursor();
+    }
+
     private static void SetChoosing(bool active)
     {
-        if (!Coop.Active || Coop.ChoosingNow == active) return;
+        if (!Coop.Active || Coop.Dead || Coop.ChoosingNow == active) return;
         Coop.Choosing(active);
         if (active)
         {
@@ -87,7 +92,7 @@ internal static class ChoiceHooks
     [HarmonyPrefix, HarmonyPatch(typeof(PlayerInput), nameof(PlayerInput.CanInput))]
     private static bool AllowPlayerInput(ref bool __result)
     {
-        if (!Choosing) return true;
+        if (!Choosing && !LobbyPanel.HostMenu && !(Coop.InStage && Coop.Dead && !Coop.Ending)) return true;
         __result = false;
         return false;
     }
@@ -109,7 +114,7 @@ internal static class ChoiceAttackGuard
     }
 
     [HarmonyPrefix]
-    private static bool AllowAttack() => !ChoiceHooks.Choosing;
+    private static bool AllowAttack() => !Coop.Dead && !ChoiceHooks.Choosing && !LobbyPanel.HostMenu;
 }
 
 [HarmonyPatch]

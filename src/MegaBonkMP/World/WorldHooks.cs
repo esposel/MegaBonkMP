@@ -13,16 +13,19 @@ internal static class WorldHooks
     static bool StartMap(MapSelectionUi __instance) => Coop.Select(__instance);
 
     [HarmonyPrefix, HarmonyPatch(typeof(MapController), nameof(MapController.RestartRun))]
-    static bool Restart() => !Isolation.Locked;
+    static bool Restart()
+    {
+        if (!Coop.Active) return !Isolation.Locked;
+        // Native restart would load a local map without syncing a new run.
+        Coop.RequestMenu();
+        return false;
+    }
 
     [HarmonyPostfix, HarmonyPatch(typeof(GameManager), nameof(GameManager.Start))]
     static void EnterScene() => Coop.SceneStarted();
 
     [HarmonyPrefix, HarmonyPatch(typeof(TransitionUI), nameof(TransitionUI.LoadMenu))]
-    static void ReturnToMenu()
-    {
-        if (Coop.Active) Coop.Fail("Run ended. Restart the game to play solo.");
-    }
+    static void ReturnToMenu() => Coop.ReturnToLobby();
 
     [HarmonyPrefix, HarmonyPatch(typeof(GameManager), nameof(GameManager.OnDied))]
     static bool Death()
@@ -161,7 +164,7 @@ internal static class WorldHooks
     {
         var portal = Object.FindObjectOfType<InteractablePortalFinal>();
         if (portal) Activate(portal);
-        else Coop.Fail("The team completed the run.");
+        else Coop.RequestMenu();
     }
 
     static void Activate(BaseInteractable door)

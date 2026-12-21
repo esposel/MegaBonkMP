@@ -3,12 +3,12 @@
 **Experimental Steam co-op for 2–4 players.**  
 Feito no Brasil — by **HidDeN**
 
-[![Version](https://img.shields.io/badge/version-v1.00-C9A227)](https://github.com/esposel/MegaBonkMP/releases/tag/v1.00)
+[![Version](https://img.shields.io/badge/version-v1.07-C9A227)](https://github.com/esposel/MegaBonkMP/releases)
 [![Players](https://img.shields.io/badge/players-2--4-2F6F4E)](https://github.com/esposel/MegaBonkMP)
 [![Platform](https://img.shields.io/badge/Windows-x64-4C566A)](https://github.com/esposel/MegaBonkMP)
 [![BepInEx](https://img.shields.io/badge/BepInEx-6%20IL2CPP-E67E22)](https://github.com/esposel/MegaBonkMP)
 
-Create a private lobby, invite friends through the Steam Overlay, and play the same run together. Loot, XP, and coins stay with each player.
+Start a public run or invite friends to a private lobby through the Steam Overlay. Loot, XP, and coins stay with each player.
 
 <p align="center">
   <img src="docs/images/menu-home.png" width="420" alt="Multiplayer menu">
@@ -19,7 +19,7 @@ Create a private lobby, invite friends through the Steam Overlay, and play the s
 
 ## Features
 
-- Private Steam lobbies for **2–4 players**, including the host
+- Public and private Steam lobbies for up to **4 players**, including the host
 - Invites through the **Steam Overlay**, with no dedicated server or port setup
 - **Personal loot:** every player can open the same chest once, pay their own price, and roll their own reward
 - Personal XP and coins
@@ -34,7 +34,7 @@ Every player needs the same setup:
 |---|---|
 | Game | MegaBonk on Steam, Windows x64, build **21750826** |
 | Account | A separate Steam account, online, with the Steam Overlay enabled |
-| Mod | MegaBonk MP **v1.00** |
+| Mod | MegaBonk MP **v1.07** |
 | Loader | [BepInEx 6 Unity IL2CPP x64, build 794](https://builds.bepinex.dev/projects/bepinex_be/794/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.794%2B54792c7.zip) |
 
 BepInEx is not included in the mod download.
@@ -51,19 +51,22 @@ Do this on every PC.
    steamapps\common\Megabonk\BepInEx\plugins\MegaBonkMP\MegaBonkMP.dll
    ```
 
-4. Start MegaBonk through Steam. **MULTIPLAYER** appears at the top right. Press **F6** to hide or show it, and confirm that everyone is on **v1.00**.
+4. Start MegaBonk through Steam. **MULTIPLAYER** appears at the top right. Press **F6** to hide or show it, and confirm that everyone is on **v1.07**. On startup the mod checks farmar.online. A newer build downloads itself and loads the next time you launch the game.
 
 To remove the mod, close the game and delete `BepInEx\plugins\MegaBonkMP`.
 
 ## Play with friends
 
-1. The host clicks **CREATE LOBBY**, then **INVITE**, and chooses friends in the Steam Overlay.
-2. Friends accept the invite. They should not create another lobby.
-3. Everyone, including the host, clicks **READY**.
-4. The host clicks **START**. The lobby then closes to new players.
-5. Everyone uses the game's **Play** button, picks a character, and confirms a normal map without a challenge. The host's map and tier are used.
+1. The host clicks **CREATE**. The lobby is public and listed under **SERVERS**. Click **PRIVATE** before creating for an invite-only lobby. **INVITE** still opens the Steam Overlay.
+2. The host clicks **START** or confirms a normal map directly. **READY** is optional. The host can start alone.
+3. Friends accept the invite or use **SERVERS → JOIN**, even during a run, until the lobby is full.
+4. Everyone uses **Play**, picks a character, and confirms a normal map without a challenge. The host's map and tier are used. Late arrivals may see extra loading screens while catching up to the current stage.
 
-Press **F6** and choose **LEAVE LOBBY** to leave during a run. If the host leaves, the session ends for everyone. Fully exit and relaunch the game before playing solo.
+If you die while a teammate is still alive, you watch their camera. Use **←** and **→** to switch players. The host keeps the lobby and can still press **Esc** to manage it. The run ends when everyone is down.
+
+After a team run, everyone returns to the lobby after 12 seconds. Choose **LOBBY** to return sooner and keep the same group. The host can start again by confirming a map or clicking **START**.
+
+Press **F6** and choose **LEAVE** to leave the lobby. If the host leaves, the session ends for everyone. Create or join another lobby immediately. Relaunch only to play solo outside a lobby.
 
 ## Build
 

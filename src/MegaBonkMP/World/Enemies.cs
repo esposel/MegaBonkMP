@@ -69,6 +69,13 @@ internal static partial class Enemies
         spawning = false;
     }
 
+    // Include full descriptions on the next network frame after a late join.
+    internal static void RefreshSpawns()
+    {
+        foreach (var source in sources.Values) source.Refresh = 0;
+        nextFrame = nextScan = 0;
+    }
+
     internal static void Tick()
     {
         if (!Coop.Active) return;

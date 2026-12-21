@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MegaBonk MP — Servers</title>
+<style>
+  :root {
+    --ink: #100f0e; --metal: #a39b8c; --shine: #e4decd; --paper: #f8f6e8;
+    --muted: #c5c7b9; --gold: #ffdf40; --pine: #294b3f; --slate: #1c221e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--paper);
+    font-family: "Segoe UI", Candara, sans-serif;
+    background: linear-gradient(#1b7490 0 58%, #3aa3bf 58% 64%, #245c34 64%, #1b4628);
+  }
+  body::after {
+    content: ""; position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; pointer-events: none;
+    background: repeating-linear-gradient(90deg, #2f6b3a 0 8vw, #245832 8vw 15vw);
+    clip-path: polygon(0 72%, 9% 38%, 18% 64%, 29% 26%, 41% 58%, 54% 20%, 66% 54%, 78% 28%, 90% 60%, 100% 32%, 100% 100%, 0 100%);
+  }
+  .frame {
+    width: min(860px, calc(100% - 28px)); margin: 36px auto 56px; position: relative; z-index: 1;
+    padding: 7px; background: var(--metal);
+    box-shadow: 0 0 0 2px var(--shine), 0 22px 40px #0008;
+  }
+  .rivet { position: absolute; width: 14px; height: 14px; background: var(--shine); border: 2px solid #6d675c; }
+  .rivet::after { content: ""; position: absolute; inset: 3px; background: #8d8678; }
+  .nw { top: 3px; left: 3px; } .ne { top: 3px; right: 3px; }
+  .sw { bottom: 3px; left: 3px; } .se { bottom: 3px; right: 3px; }
+  main { background: var(--slate); border: 4px solid var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 14px; background: var(--pine); border-bottom: 5px solid var(--ink); }
+  header svg { flex: none; }
+  header canvas { image-rendering: pixelated; height: 28px; }
+  .badge { margin-left: auto; min-width: 92px; height: 28px; display: flex; align-items: center; justify-content: center; background: #1b3029; border: 2px solid var(--ink); color: var(--gold); font-weight: 700; }
+  .facts { display: flex; gap: 16px; align-items: center; padding: 10px 16px; color: var(--paper); font-weight: 700; }
+  .facts span { display: flex; align-items: center; gap: 8px; }
+  .rule { width: 1px; height: 18px; background: #5a5a4a; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px; }
+  label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; font-weight: 700; }
+  input, select, button, a.join {
+    height: 32px; border: 2px solid var(--metal); background: #272522; color: var(--paper);
+    font: inherit; font-weight: 700; padding: 0 10px;
+  }
+  input { width: 170px; }
+  button, a.join { cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; letter-spacing: .5px; }
+  button, a.join.ready { background: #3a3428; color: var(--gold); text-shadow: 1px 1px 0 #000; }
+  button:hover, a.join.ready:hover { outline: 2px solid var(--paper); }
+  a.join { min-width: 74px; color: var(--muted); background: #242424; }
+  table { width: calc(100% - 28px); margin: 0 14px 8px; border-collapse: collapse; background: #141816; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #2a312c; }
+  th { color: var(--gold); font-size: 13px; }
+  th[data-sort] { cursor: pointer; }
+  td:first-child { overflow-wrap: anywhere; }
+  tr.closed td { color: var(--muted); }
+  .empty { margin: 4px 14px 16px; padding: 18px; text-align: center; background: #141816; }
+  .note { margin: 0; padding: 2px 16px 12px; text-align: center; color: var(--paper); }
+  .fine { margin: 0 16px 12px; border-top: 1px solid #5a5a4a; padding-top: 8px; text-align: center; color: var(--muted); font-size: 13px; }
+  footer { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #15201b; border-top: 1px solid #5a5a4a; font-weight: 700; }
+  .flag { width: 26px; height: 17px; background: #009c4b; position: relative; flex: none; }
+  .flag::before { content: ""; position: absolute; inset: 3px 5px; background: #ffdf40; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+  .flag::after { content: ""; position: absolute; width: 8px; height: 8px; left: 9px; top: 4px; background: #002776; border-radius: 50%; }
+  .version { margin-left: auto; color: var(--gold); background: var(--pine); padding: 3px 8px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <i class="rivet nw"></i><i class="rivet ne"></i><i class="rivet sw"></i><i class="rivet se"></i>
+  <main>
+    <header>
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <path d="M6 6 L16 16 M10 6 H16 V12" stroke="#f8f6e8" stroke-width="3"/>
+        <path d="M28 6 L18 16 M24 6 H18 V12" stroke="#c5c7b9" stroke-width="3"/>
+        <path d="M8 28 L16 18 M12 28 H16 V22" stroke="#ffdf40" stroke-width="3"/>
+        <path d="M26 28 L18 18 M22 28 H18 V22" stroke="#f8f6e8" stroke-width="3"/>
+      </svg>
+      <canvas id="title" width="250" height="28"></canvas>
+      <div class="badge" id="count">LIVE</div>
+    </header>
+    <div class="facts">
+      <span>2–4 players</span>
+      <i class="rule"></i>
+      <span>Personal loot</span>
+      <i class="rule"></i>
+      <span id="yours">Measuring ping...</span>
+    </div>
+    <section class="tools">
+      <label>Find<input id="query" placeholder="Host name"></label>
+      <label>Sort
+        <select id="sort">
+          <option value="ping">Latency</option>
+          <option value="players">Players</option>
+          <option value="name">Name</option>
+          <option value="phase">Status</option>
+        </select>
+      </label>
+      <label>Players
+        <select id="players">
+          <option value="any">Any</option>
+          <option value="space">Open slot</option>
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+      <label>Status
+        <select id="phase">
+          <option value="any">Any</option>
+          <option value="lobby">Waiting</option>
+          <option value="run">In run</option>
+        </select>
+      </label>
+      <label>Version
+        <select id="version"><option value="any">Any</option></select>
+      </label>
+      <button id="refresh" type="button">REFRESH</button>
+    </section>
+    <table>
+      <thead>
+        <tr><th data-sort="name">Host</th><th data-sort="players">Players</th><th data-sort="phase">Status</th><th data-sort="ping">Ping</th><th></th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="empty" id="empty" hidden>No open games. Create a public lobby in MegaBonk.</p>
+    <p class="note">Click JOIN to open the game through Steam.</p>
+    <p class="fine">Ping is the host's round trip to this list. A game in progress can still be joined while it has room.</p>
+    <footer>
+      <span class="flag"></span>
+      <span>Feito no Brasil - by HidDeN</span>
+      <span class="version">v1.07</span>
+    </footer>
+  </main>
+</div>
+<script>
+const APP = 3405340;
+const GLYPH = {
+  A:[14,17,17,31,17,17,17], E:[31,16,16,30,16,16,31], I:[31,4,4,4,4,4,31],
+  L:[16,16,16,16,16,16,31], M:[17,27,21,21,17,17,17], P:[30,17,17,30,16,16,16],
+  R:[30,17,17,30,20,18,17], T:[31,4,4,4,4,4,4], U:[17,17,17,17,17,17,14], Y:[17,17,10,4,4,4,4]
+};
+const title = document.querySelector("#title");
+const pen = title.getContext("2d");
+pen.imageSmoothingEnabled = false;
+let x = 0;
+for (const letter of "MULTIPLAYER") {
+  const rows = GLYPH[letter];
+  for (let y = 0; y < 7; y++) for (let bit = 0; bit < 5; bit++) if (rows[y] & (1 << (4 - bit))) {
+    pen.fillStyle = "#100f0e"; pen.fillRect(x + bit * 4 + 2, y * 4 + 2, 4, 4);
+    pen.fillStyle = "#f8f6e8"; pen.fillRect(x + bit * 4, y * 4, 4, 4);
+  }
+  x += 22;
+}
+
+const rows = document.querySelector("#rows");
+const empty = document.querySelector("#empty");
+const controls = {
+  query: document.querySelector("#query"),
+  sort: document.querySelector("#sort"),
+  players: document.querySelector("#players"),
+  phase: document.querySelector("#phase"),
+  version: document.querySelector("#version")
+};
+let games = [];
+let loading = false, offline = false;
+
+function canJoin(game) {
+  const [major, minor] = game.version.split(".").map(Number);
+  const supportsLateJoin = major > 1 || (major === 1 && minor >= 3);
+  return game.players < game.max && /^\d{17}$/.test(game.host || "") && /^\d{18}$/.test(game.lobby)
+    && (game.phase === "lobby" || (game.phase === "run" && supportsLateJoin));
+}
+
+function visible() {
+  const name = controls.query.value.trim().toLowerCase();
+  return games.filter(game => {
+    if (name && !String(game.name).toLowerCase().includes(name)) return false;
+    if (controls.phase.value !== "any" && game.phase !== controls.phase.value) return false;
+    if (controls.version.value !== "any" && game.version !== controls.version.value) return false;
+    if (controls.players.value === "space" && !canJoin(game)) return false;
+    if ("1234".includes(controls.players.value) && String(game.players) !== controls.players.value) return false;
+    return true;
+  }).sort((a, b) => {
+    if (controls.sort.value === "name") return a.name.localeCompare(b.name);
+    if (controls.sort.value === "phase") return a.phase.localeCompare(b.phase) || a.name.localeCompare(b.name);
+    if (controls.sort.value === "players") return b.players - a.players || a.name.localeCompare(b.name);
+    return (a.ping > 0 ? a.ping : 99999) - (b.ping > 0 ? b.ping : 99999) || a.name.localeCompare(b.name);
+  });
+}
+
+function draw() {
+  const list = visible();
+  rows.replaceChildren();
+  empty.hidden = list.length > 0;
+  empty.textContent = offline ? "Server list unavailable. Retrying..."
+    : games.length ? "No games match these filters." : "No open games. Create a public lobby in MegaBonk.";
+  document.querySelector("#count").textContent = offline ? "OFFLINE" : list.length + (list.length === 1 ? " GAME" : " GAMES");
+  for (const game of list) {
+    const open = canJoin(game);
+    const tr = document.createElement("tr");
+    if (!open) tr.className = "closed";
+    const join = document.createElement("a");
+    join.className = "join" + (open ? " ready" : "");
+    join.textContent = open ? "JOIN" : game.players >= game.max ? "FULL" : "UNAVAILABLE";
+    if (open) join.href = "steam://joinlobby/" + APP + "/" + game.lobby + "/" + game.host;
+    tr.innerHTML = "<td></td><td></td><td></td><td></td><td></td>";
+    tr.children[0].textContent = game.name;
+    tr.children[0].title = "MegaBonk MP v" + game.version + " • Build " + game.build;
+    tr.children[1].textContent = game.players + "/" + game.max;
+    tr.children[2].textContent = game.phase === "run" ? "In run" : "Waiting";
+    tr.children[3].textContent = game.ping > 0 ? game.ping + " ms" : "—";
+    tr.children[4].append(join);
+    rows.append(tr);
+  }
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    const started = performance.now();
+    const response = await fetch("/megabonk/list", { cache: "no-store", signal: AbortSignal.timeout(6000) });
+    if (!response.ok) throw new Error("Listing unavailable");
+    const data = await response.json();
+    if (!Array.isArray(data.servers)) throw new Error("Invalid server list");
+    const yours = Math.max(1, Math.round(performance.now() - started));
+    games = data.servers;
+    offline = false;
+    const selected = controls.version.value;
+    const versions = new Set(games.map(game => game.version));
+    if (selected !== "any") versions.add(selected);
+    controls.version.replaceChildren(new Option("Any", "any"));
+    for (const version of [...versions].sort()) controls.version.append(new Option(version, version));
+    controls.version.value = selected;
+    document.querySelector("#yours").textContent = "Your ping " + yours + " ms";
+  } catch {
+    games = [];
+    offline = true;
+    document.querySelector("#yours").textContent = "Ping unavailable";
+  } finally {
+    loading = false;
+  }
+  draw();
+}
+
+for (const control of Object.values(controls)) control.addEventListener("input", draw);
+document.querySelector("#refresh").addEventListener("click", load);
+document.querySelectorAll("th[data-sort]").forEach(header => header.addEventListener("click", () => {
+  controls.sort.value = header.dataset.sort;
+  draw();
+}));
+load();
+setInterval(load, 4000);
+</script>
+</body>
+</html>

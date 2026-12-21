@@ -13,6 +13,16 @@ internal static class LootHooks
 {
     const byte PickupSpawn = 20, ChestSpawn = 21, MoneySpawn = 22, ManifestEnd = 23;
     static readonly Dictionary<int, uint> chestIds = new();
+    readonly record struct Chest(uint Id, Vector3 Position, EChest Type, float Yaw)
+    {
+        internal void Write(BinaryWriter writer)
+        {
+            WriteSpawn(writer, Id, Position);
+            writer.Write((byte)Type);
+            writer.Write(Yaw);
+        }
+    }
+    static readonly List<Chest> manifest = new();
     static readonly Dictionary<EChest, GameObject> examples = new();
     static List<InteractableChest>? unassigned;
     static PersonalLoot ledger = new();
@@ -24,6 +34,7 @@ internal static class LootHooks
     internal static void Clear()
     {
         chestIds.Clear();
+        manifest.Clear();
         examples.Clear();
         unassigned = null;
         next = pendingChest = 0;
@@ -44,8 +55,15 @@ internal static class LootHooks
         foreach (var chest in local) examples[chest.chestType] = chest.gameObject;
         if (!Coop.IsHost) { unassigned = local; return; }
         foreach (var chest in local) Publish(chest);
-        Coop.Broadcast(ManifestEnd, _ => { });
         manifestComplete = true;
+    }
+
+    // Host-opened chests may already be destroyed. Replay the original IDs,
+    // never old XP or gold drops, and only to the newly admitted player.
+    internal static void SendManifest(ulong peer)
+    {
+        foreach (var chest in manifest) Coop.SendGuest(peer, ChestSpawn, chest.Write);
+        Coop.SendGuest(peer, ManifestEnd, _ => { });
     }
 
     static void Publish(InteractableChest chest)
@@ -53,12 +71,9 @@ internal static class LootHooks
         if (chestIds.ContainsKey(chest.GetInstanceID())) return;
         uint id = ++next;
         chestIds[chest.GetInstanceID()] = id;
-        Coop.Broadcast(ChestSpawn, w =>
-        {
-            WriteSpawn(w, id, chest.transform.position);
-            w.Write((byte)chest.chestType);
-            w.Write(chest.transform.eulerAngles.y);
-        });
+        var entry = new Chest(id, chest.transform.position, chest.chestType, chest.transform.eulerAngles.y);
+        manifest.Add(entry);
+        if (manifestComplete) Coop.Broadcast(ChestSpawn, entry.Write);
     }
 
     [HarmonyPostfix, HarmonyPatch(typeof(InteractableChest), nameof(InteractableChest.Start))]

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using Assets.Scripts.Managers;
 using static MegaBonkMP.SteamNative;
 
 namespace MegaBonkMP;
@@ -13,26 +14,34 @@ internal sealed class SteamRoom : IDisposable
 {
     private const int Capacity = 4;
     private const string InviteHint = "Or accept a Steam invite.";
-    private const string Protocol = "MegaBonkMP/1";
-    private const string VersionKey = "mbmp.version", PhaseKey = "mbmp.phase", ReadyKey = "mbmp.ready";
+    private const string Protocol = "MegaBonkMP/3:" + Plugin.ModVersion;
+    private const string VersionKey = "mbmp.version", PhaseKey = "mbmp.phase", ReadyKey = "mbmp.ready", OutKey = "mbmp.out";
     private readonly Action<string> log;
     private readonly HashSet<ulong> ready = new();
+    private readonly HostRules rules = new();
+    private readonly LobbyCycle cycle = new();
     private SteamChannel? steam;
     private SteamLinks? links;
     private ulong lobby, pending, target;
     private long retryAt, deadline, nextRefresh, nextLog;
-    private bool disposed, launchChecked, cancelled, localReady;
+    private long connectUntil;
+    private bool disposed, launchChecked, cancelled, localReady, wantPublic;
     private ulong[] members = Array.Empty<ulong>();
-    private string version = "", published = "";
+    private string version = "", published = "", posted = "";
+    internal string? Ejected;
 
     public SteamRoom(Action<string> log) => this.log = log ?? throw new ArgumentNullException(nameof(log));
     public event Action<ulong, byte[]>? Packet;
     public ulong Self => steam?.Self ?? 0;
     public ulong Host { get; private set; }
+    public ulong LobbyId => lobby;
     public bool InLobby => lobby != 0;
     public bool IsHost => InLobby && Host == Self;
-    public bool Running { get; private set; }
-    public bool CanStart { get; private set; }
+    public bool Running => cycle.Running;
+    public uint Round => cycle.Round;
+    public bool Listed { get; private set; }
+    public int Build => steam?.Build ?? 0;
+    public int Occupied { get; private set; }
     public string Status { get; private set; } = "Waiting for Steam...";
     public IEnumerable<ulong> Members => members;
     private IntPtr MM => steam!.Matchmaking;
@@ -45,6 +54,7 @@ internal sealed class SteamRoom : IDisposable
     }
 
     public bool IsReady(ulong id) => ready.Contains(id);
+    public bool Linked(ulong id) => id == Self || links?.Verified(id) == true;
 
     public void Tick()
     {
@@ -77,7 +87,8 @@ internal sealed class SteamRoom : IDisposable
             }
             if (pending != 0 && Environment.TickCount64 >= deadline)
                 throw new InvalidOperationException("Steam lobby request timed out.");
-            if (invite != 0 && invite != lobby && pending == 0 && !Running)
+            if (invite != 0 && invite != lobby && pending == 0 && !Running
+                && (InLobby || MapController.IsMainMenu()))
             {
                 if (InLobby) Leave();
                 Begin(invite);
@@ -85,10 +96,16 @@ internal sealed class SteamRoom : IDisposable
             if (!InLobby) return;
             if (steam.LobbyChanged || Environment.TickCount64 >= nextRefresh) Refresh();
             if (links == null) return;
-            links.Tick(Running, Deliver);
+            links.Tick(Deliver);
             if (links == null) return;
-            if (Running && !IsHost && !links.Verified(Host)) End("Lost connection to the host.");
-            else if (!Running && CanStart && !links.ConnectedToAll(members)) CanStart = false;
+            if (!IsHost)
+            {
+                if (links.Verified(Host)) connectUntil = 0;
+                else if (connectUntil == 0 && !Running) connectUntil = Environment.TickCount64 + 30000;
+                else if (Environment.TickCount64 >= connectUntil)
+                    End(connectUntil == 0 ? "Lost connection to the host." : "Host connection timed out.");
+            }
+            if (Listed && IsHost) ServerList.Pulse(lobby, this);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException
             or EntryPointNotFoundException or BadImageFormatException)
@@ -99,11 +116,19 @@ internal sealed class SteamRoom : IDisposable
         }
     }
 
-    public void Create()
+    public void Create(bool open = true)
     {
         if (disposed || InLobby || pending != 0) return;
         if (steam == null || !steam.Online) { Notice("Waiting for Steam..."); return; }
+        wantPublic = open;
         Begin(0);
+    }
+
+    public void Join(ulong id)
+    {
+        if (disposed || InLobby || pending != 0 || !ServerCatalog.IsLobby(id)) return;
+        if (steam == null || !steam.Online) { Notice("Waiting for Steam..."); return; }
+        Begin(id);
     }
 
     private void Begin(ulong id)
@@ -111,10 +136,13 @@ internal sealed class SteamRoom : IDisposable
         cancelled = false;
         target = id;
         deadline = Environment.TickCount64 + 30000;
+        bool open = id == 0 && wantPublic;
         pending = id == 0
-            ? SteamAPI_ISteamMatchmaking_CreateLobby(MM, 0, Capacity) // k_ELobbyTypePrivate
+            ? SteamAPI_ISteamMatchmaking_CreateLobby(MM, open ? 2 : 0, Capacity) // 2 = public, 0 = invite only
             : SteamAPI_ISteamMatchmaking_JoinLobby(MM, id);
-        Notice(pending == 0 ? "Steam rejected the request." : id == 0 ? "Creating private lobby..." : "Joining lobby...");
+        Notice(pending == 0 ? "Steam rejected the request."
+            : id != 0 ? "Joining lobby..."
+            : open ? "Creating public game..." : "Creating private lobby...");
     }
 
     private void Enter(ulong id, bool created)
@@ -125,25 +153,52 @@ internal sealed class SteamRoom : IDisposable
         version = $"{Protocol}:{steam!.Build}:{Host}";
         if (created)
         {
-            if (!SetData(VersionKey, version) || !SetData(PhaseKey, "open"))
+            if (!SetData(VersionKey, version) || !SetData(PhaseKey, cycle.OpenPhase))
             {
                 End("Could not set up the lobby.");
                 return;
             }
         }
-        else if (Data(VersionKey) != version || Data(PhaseKey) != "open")
+        else
         {
-            End("Run already started or game/mod versions don't match.");
-            return;
+            string phase = Data(PhaseKey);
+            if (Data(VersionKey) != version)
+            {
+                End("Game or mod versions don't match.");
+                return;
+            }
+            if (!LobbyCycle.IsOpen(phase, out _) && !LobbyCycle.IsRun(phase, out _))
+            {
+                End("Run ended. Try again when the lobby reopens.");
+                return;
+            }
         }
+        Listed = created && wantPublic;
+        connectUntil = Environment.TickCount64 + 30000;
         links = new SteamLinks(steam, lobby, Encoding.ASCII.GetBytes($"{version}:{lobby}"));
         SetMember(VersionKey, version);
         Refresh();
     }
 
+    public void Moderate(ulong id, bool ban)
+    {
+        if (!IsHost || !rules.Moderate(Self, id, ban)) return;
+        SyncModeration();
+        Coop.NotifyRemoval(id, ban);
+        links?.Drop(id);
+    }
+
+    private void SyncModeration()
+    {
+        if (!IsHost || !steam!.Current) return;
+        string next = rules.Publish();
+        if (next == posted) return;
+        if (SetData(OutKey, next)) posted = next;
+    }
+
     public void Invite()
     {
-        if (IsHost && !Running && members.Length < Capacity && steam!.Current)
+        if (IsHost && Occupied < Capacity && steam!.Current)
             SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog(steam.Friends, lobby);
     }
 
@@ -154,27 +209,57 @@ internal sealed class SteamRoom : IDisposable
         Refresh();
     }
 
-    public void StartRun()
+    public bool StartRun()
     {
-        if (!IsHost || Running || !steam!.Current) return;
+        if (!IsHost || Running || !steam!.Current) return false;
         Refresh();
-        if (!CanStart) return;
-        // Closing this listen socket would also kill accepted connections.
-        // Keep it alive and reject new connections, even if an invite was in flight.
-        if (SteamAPI_ISteamMatchmaking_SetLobbyJoinable(MM, lobby, 0) == 0
-            || !SetData(PhaseKey, "run:" + string.Join(",", members)))
+        if (!IsHost || members.Length < 1) return false;
+        // Leave the lobby joinable. Players can still enter after the run starts.
+        string phase = cycle.NextPhase;
+        if (!SetData(PhaseKey, phase))
         {
-            End("Could not lock the lobby.");
-            return;
+            Notice("Could not start the run. Try again.");
+            return false;
         }
-        Start();
+        cycle.Observe(phase, true);
+        Started();
+        return true;
     }
 
-    private void Start()
+    private void Started()
     {
-        Running = true;
-        CanStart = false;
-        Notice("Run started.");
+        localReady = false;
+        published = "";
+        ready.Clear();
+        Notice($"Run {Round} started.");
+    }
+
+    public void FinishRun()
+    {
+        if (!IsHost || !Running) return;
+        if (Listed) ServerList.Withdraw(lobby);
+        Listed = false;
+        if (!steam!.Current) return;
+        SteamAPI_ISteamMatchmaking_SetLobbyJoinable(MM, lobby, 0);
+        SetData(PhaseKey, cycle.EndPhase);
+    }
+
+    public void ReturnToLobby()
+    {
+        if (!Running || !InLobby) return;
+        if (IsHost)
+        {
+            if (!steam!.Current || !SetData(PhaseKey, cycle.OpenPhase) ||
+                SteamAPI_ISteamMatchmaking_SetLobbyJoinable(MM, lobby, 1) == 0)
+            {
+                End("Could not reopen the lobby. Create another one.");
+                return;
+            }
+            Listed = wantPublic;
+        }
+        cycle.Return();
+        nextRefresh = 0;
+        Notice("Back in the lobby.");
     }
 
     private void Refresh()
@@ -191,72 +276,77 @@ internal sealed class SteamRoom : IDisposable
             End("Lobby unavailable or incompatible.");
             return;
         }
+        if (!IsHost)
+        {
+            int action = HostRules.Against(Data(OutKey), Self);
+            if (action != 0)
+            {
+                Ejected = action == 2 ? "You were banned by the host." : "You were kicked by the host.";
+                return;
+            }
+        }
         var roster = new HashSet<ulong>();
         for (int i = 0; i < count; i++)
         {
             ulong id = SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(MM, lobby, i);
-            if (id != 0 && (!Running || members.Contains(id))) roster.Add(id);
+            if (id != 0) roster.Add(id);
+        }
+        Occupied = count;
+        if (IsHost)
+        {
+            rules.ReleaseKicks(roster);
+            roster.RemoveWhere(rules.Blocks);
+            SyncModeration();
         }
         if (!roster.Contains(Self) || !roster.Contains(Host))
         {
             End("You or the host left the lobby.");
             return;
         }
-        // A dead connection may linger in Steam's member list until its timeout.
-        // Never wait for such a player to load a stage or allow it to rejoin.
-        if (Running)
-        {
-            roster.RemoveWhere(id => id != Self && (!links!.Verified(id) || Member(id, VersionKey) != version));
-            if (!roster.Contains(Host)) { End("Lost connection to the host."); return; }
-            ready.IntersectWith(roster);
-        }
+        // The owner's version is already checked in the lobby data. Steam
+        // can deliver member metadata later than the lobby entry callback.
+        roster.RemoveWhere(id => id != Self && id != Host && Member(id, VersionKey) != version);
         members = roster.OrderBy(id => id).ToArray();
-        if (!Running) roster.RemoveWhere(id => id != Self && Member(id, VersionKey) != version);
-        links!.SetPeers(roster, Running);
+        links!.SetPeers(roster);
+        string phase = Data(PhaseKey);
+        if (!IsHost && cycle.Observe(phase, links.Verified(Host), Coop.InStage)) Started();
         if (Running) return;
 
-        // A peer confirms readiness for this exact roster only after every
-        // authenticated link has exchanged the lobby/build/protocol hello.
-        string ids = string.Join(",", members);
-        string confirmed = "1:" + ids;
-        bool connected = roster.Count == count && links.ConnectedToAll(members);
-        string mine = !localReady ? "0" : connected ? confirmed : "1";
+        // READY is an indicator, not a barrier on starting or joining.
+        string signal = $"ready:{Round}";
+        string mine = localReady ? signal : "0";
         if (published != mine)
         {
             SetMember(ReadyKey, mine);
             published = mine;
         }
         ready.Clear();
-        bool allConfirmed = true;
         foreach (ulong id in roster)
         {
             string value = id == Self ? mine : Member(id, ReadyKey);
-            if (value == "1" || value == confirmed) ready.Add(id);
-            if (value != confirmed) allConfirmed = false;
+            if (value == signal) ready.Add(id);
         }
-        CanStart = IsHost && count >= 2 && connected && allConfirmed;
-        string phase = Data(PhaseKey);
-        if (phase != "open")
+        if (phase != cycle.OpenPhase)
         {
-            if (!IsHost && phase == "run:" + ids && localReady && connected) Start();
-            else End("Lobby locked or player list changed.");
+            if (!IsHost && (phase == cycle.EndPhase || LobbyCycle.IsRun(phase, out _)))
+                Status = links.Verified(Host) ? "Waiting for the next run." : "Connecting to host...";
             return;
         }
-        Status = count == 1 ? "Private lobby. Invite a friend."
-            : !connected ? "Connecting players via Steam..."
-            : !allConfirmed ? "Waiting for everyone to ready up."
-            : IsHost ? "Everyone's ready! Start the run." : "Waiting for the host to start.";
+        Status = !IsHost ? "Waiting for the host to start."
+            : Listed ? "Public game. Start anytime."
+            : "Private lobby. Invite friends or start now.";
     }
 
-    public void Send(ulong peer, byte[] data, bool reliable)
+    public bool Send(ulong peer, byte[] data, bool reliable)
     {
-        if (links == null || peer == Self || !steam!.Current) return;
+        if (links == null || peer == Self || !steam!.Current) return false;
         int result = links.Send(peer, data, reliable);
         if (result != 1 && Environment.TickCount64 >= nextLog)
         {
             nextLog = Environment.TickCount64 + 2000;
             log($"P2P send to {peer} failed (EResult {result}).");
         }
+        return result == 1;
     }
 
     private void Deliver(ulong peer, byte[] data) => Packet?.Invoke(peer, data);
@@ -282,11 +372,17 @@ internal sealed class SteamRoom : IDisposable
     {
         cancelled = pending != 0;
         bool available = steam?.Current == true;
+        ulong publishedLobby = Listed ? lobby : 0;
         links?.Shutdown(available);
         links = null;
         if (InLobby && available) SteamAPI_ISteamMatchmaking_LeaveLobby(MM, lobby);
         lobby = Host = 0;
-        Running = CanStart = localReady = false;
+        Occupied = 0;
+        cycle.Clear();
+        localReady = Listed = wantPublic = false;
+        rules.Clear();
+        posted = "";
+        if (publishedLobby != 0) ServerList.Withdraw(publishedLobby);
         published = "";
         members = Array.Empty<ulong>();
         ready.Clear();

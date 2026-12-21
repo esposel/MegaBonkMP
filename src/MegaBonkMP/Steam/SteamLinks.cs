@@ -60,14 +60,14 @@ internal sealed class SteamLinks
     }
 
     internal bool Verified(ulong id) => peers.TryGetValue(id, out var link) && link.Verified;
-    internal bool ConnectedToAll(ulong[] members)
+
+    internal void Drop(ulong id)
     {
-        foreach (var id in members)
-            if (id != self && !Verified(id)) return false;
-        return true;
+        if (!peers.Remove(id, out var link)) return;
+        Close(link.Handle);
     }
 
-    internal void SetPeers(HashSet<ulong> compatible, bool running)
+    internal void SetPeers(HashSet<ulong> compatible)
     {
         foreach (var pair in peers)
         {
@@ -75,12 +75,11 @@ internal sealed class SteamLinks
             Close(pair.Value.Handle);
             peers.Remove(pair.Key);
         }
-        if (running) return;
         foreach (ulong id in compatible)
             if (id != self && !peers.ContainsKey(id)) peers.Add(id, new Link());
     }
 
-    internal void Tick(bool running, Action<ulong, byte[]> deliver)
+    internal void Tick(Action<ulong, byte[]> deliver)
     {
         long now = Environment.TickCount64;
         for (int i = 0; i < 32 && incoming.TryDequeue(out uint handle); i++)
@@ -88,7 +87,7 @@ internal sealed class SteamLinks
             if (SteamAPI_ISteamNetworkingSockets_GetConnectionInfo(sockets, handle, out var info) == 0
                 || info.ListenSocket != listener) continue;
             ulong peer = SteamAPI_SteamNetworkingIdentity_GetSteamID64(ref info.Remote);
-            if (running || info.State != Connecting || peer <= self || !peers.TryGetValue(peer, out var link)
+            if (info.State != Connecting || peer <= self || !peers.TryGetValue(peer, out var link)
                 || link.Handle != 0 || SteamAPI_ISteamNetworkingSockets_AcceptConnection(sockets, handle) != 1)
             {
                 Close(handle);
@@ -103,7 +102,7 @@ internal sealed class SteamLinks
             var link = pair.Value;
             if (link.Handle == 0)
             {
-                if (running || self < pair.Key || now < link.RetryAt) continue;
+                if (self < pair.Key || now < link.RetryAt) continue;
                 Identity identity = default;
                 SteamAPI_SteamNetworkingIdentity_SetSteamID64(ref identity, pair.Key);
                 link.Handle = SteamAPI_ISteamNetworkingSockets_ConnectP2P(sockets, ref identity, port, 0, IntPtr.Zero);
