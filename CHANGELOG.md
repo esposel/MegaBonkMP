@@ -2,6 +2,29 @@
 
 Everyone in a lobby needs the same version. v1.01 was never published. The build after v1.00 was numbered v1.02.
 
+## v1.09
+
+- Test Player [BOT] no longer walks through walls, rocks or steep slopes. It slides along them and only picks stops it can walk to in a straight line.
+- Test Player [BOT] no longer turns red when the host takes damage. It flashes red only when enemies hit it.
+- Test Player [BOT] fights with its character's starting weapon. The monkey throws bananas at the nearest enemy within 16 m, hitting every enemy along the way out and back.
+- Test Player [BOT] is now a protocol guest. It joins through Selected, StageReady and Resume, and follows Advance between stages. Its position, hits, reward screen, death and Retired packets cross a local Steam socket pair into the handler real guests reach. Everything the host sends it, including chest manifests, money and pickup drops, enemies and the clock, comes back over the same pair. The log lists the packet counts every 30 seconds.
+- Test Player [BOT] appears as a regular remote player. Enemies target it, its health comes from its poses, the host can spectate it, and it counts in the player total. Like a real player, it stays down for the rest of the run when it dies.
+- Test Player [BOT] roams the map on its own and walks up to chests, instead of staying on a leash around the host and teleporting back.
+- A dead player's game keeps running. The death slow motion no longer freezes the stage, which the host simulates for everyone, so enemies and teammates keep moving while you spectate.
+- Enemies chasing a teammate who leaves, or a bot that is removed, go back to the local player instead of chasing a deleted marker. This ends the endless EnemyMovementRb errors in the log.
+- Test Player [BOT]'s model no longer runs the game's own player scripts, so it no longer reacts to the host's damage, status effects or death.
+- A lost connection no longer ends a run. If Steam drops or the lobby is lost mid-stage, the host keeps playing the same stage solo instead of being sent to the menu.
+- When a guest stops hearing from the host for 5 seconds, its game pauses and it tries to rejoin. If the host left the lobby, Steam's new lobby owner takes over the run when it is in the stage. It adopts its mirrored enemies, republishes its chests, and the other guests follow it. If no one takes over within 45 seconds, each guest keeps playing solo with its enemies turned into ordinary local ones.
+- A banner reports a lost connection, a player who disconnects or leaves the run, a paused wait for the host, a reconnection and a new host.
+- A host whose Steam connection dropped leaves the old lobby once Steam is back, so a guest can take it over. Players can join a lobby whose host changed.
+
+## v1.08
+
+- Test Player [BOT] stays in the stage. Reading the animation parameter list no longer removes it.
+- Test Player [BOT] walks and turns smoothly, plays its run and idle animations, and pauses between stops near the host.
+- Enemies chase whoever is nearest, including Test Player [BOT]. Enemies touching the bot lower its health. At zero it gets back up next to the host.
+- Other players' markers turn smoothly instead of snapping to each new direction.
+
 ## v1.07
 
 - Test Player [BOT] uses the host's character model instead of the blue marker.

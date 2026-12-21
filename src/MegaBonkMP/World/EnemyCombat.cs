@@ -126,6 +126,64 @@ internal static partial class Enemies
         }
     }
 
+    // Host only: the living enemy closest to a point, for the local bot's weapon.
+    internal static Enemy? Nearest(Vector3 point, float range)
+    {
+        if (!Coop.Active || !Coop.IsHost) return null;
+        Enemy? best = null;
+        float distance = range * range;
+        foreach (var source in sources.Values)
+        {
+            var e = source.Unit;
+            if (!e || e.isInvulnerable || e.IsDeadOrDyingNextFrame()) continue;
+            float d = (e.transform.position - point).sqrMagnitude;
+            if (d >= distance) continue;
+            best = e;
+            distance = d;
+        }
+        return best;
+    }
+
+    // Host only: wire ids of enemies the local bot's projectile touches. The bot
+    // reports them in a Hits packet, the same way a guest's game reports its hits.
+    internal static void BotScan(Vector3 point, float radius, HashSet<uint> hit, List<uint> output)
+    {
+        if (!Coop.Active || !Coop.IsHost) return;
+        float limit = radius * radius;
+        foreach (var pair in sources)
+        {
+            var e = pair.Value.Unit;
+            if (!e || hit.Contains(pair.Key) || e.isInvulnerable || e.IsDeadOrDyingNextFrame()) continue;
+            var d = e.transform.position + Vector3.up * .8f - point;
+            d.y *= .5f;
+            if (d.sqrMagnitude > limit) continue;
+            hit.Add(pair.Key);
+            output.Add(pair.Key);
+        }
+    }
+
+    internal const byte HitsKind = Hits, MaxHitsPerPacket = HitBatch;
+
+    // The exact layout FlushHits sends and ReceiveHits reads.
+    internal static void WriteHits(BinaryWriter w, uint seq,
+        IReadOnlyList<(uint Id, float Amount, Vector3 Direction, float Knockback, bool Crit, byte Element)> list, int start, int count)
+    {
+        w.Write(seq);
+        w.Write((byte)count);
+        for (int j = start; j < start + count; j++)
+        {
+            var hit = list[j];
+            w.Write(hit.Id);
+            w.Write(hit.Amount);
+            w.Write(hit.Direction.x);
+            w.Write(hit.Direction.y);
+            w.Write(hit.Direction.z);
+            w.Write(hit.Knockback);
+            w.Write(hit.Crit);
+            w.Write(hit.Element);
+        }
+    }
+
     // Synchronize the actual attack chosen by the host. Each game's native
     // prefab handles telegraphs, projectiles and damage against its own player.
     [HarmonyPostfix, HarmonyPatch(typeof(SpecialAttackController), nameof(SpecialAttackController.UseSpecialAttack))]

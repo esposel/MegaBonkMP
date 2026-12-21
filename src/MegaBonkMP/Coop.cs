@@ -18,11 +18,26 @@ internal static partial class Coop
     internal static int Seed { get; private set; }
     internal static string Notice = "";
     internal static string Hud => ChoosingNow ? $"Choosing a reward • Protection: {ProtectionLeft:0}s" :
-        $"{Room.Occupied}/4 players  •  {(IsHost ? "Host" : "Co-op")}  •  F6";
+        $"{Room.Occupied + (BotOnline && IsHost ? 1 : 0)}/4 players  •  {(IsHost ? "Host" : "Co-op")}  •  F6";
     static bool? wasBackground;
     static bool ending, menuPending;
     internal static bool Ending => ending;
     static bool hadTeammates;
+    // Whether this machine hosts the current run. Room.IsHost turns false as soon
+    // as the lobby is gone, which is exactly when the host must keep playing.
+    static bool hosting;
+    // The run's current host, to notice Steam handing the lobby to someone else.
+    static ulong runHost;
+    // A guest that stops hearing from its host freezes and asks to rejoin.
+    // Then the host comes back, another guest takes over, or it plays solo.
+    static float hostHeard;
+    static bool rejoining;
+    const float HostSilence = 5, HostWait = 45;
+    static string toastTitle = "", toastBody = "";
+    static float toastUntil;
+    internal static bool ToastVisible => toastUntil > Time.unscaledTime;
+    internal static string ToastTitle => toastTitle;
+    internal static string ToastBody => toastBody;
     static float returnAt;
     internal static int ReturnSeconds => returnAt > 0 ? Math.Max(0, (int)Math.Ceiling(returnAt - Time.unscaledTime)) : 0;
     static uint round;
@@ -45,6 +60,7 @@ internal static partial class Coop
     {
         Room = new SteamRoom(Log);
         Room.Packet += Receive;
+        Room.CanTakeOver = () => Active && !ending && Stage > 0 && sceneReady;
     }
 
     static void LobbyBackground(bool needed)
@@ -66,6 +82,8 @@ internal static partial class Coop
         Isolation.Begin();
         round = Room.Round;
         Active = true;
+        hosting = IsHost;
+        runHost = Room.Host;
         LobbyBackground(true);
         Notice = "Click Play and choose a character and map.\nEveryone plays on the host's map.";
         if (queuedLobby != Room.LobbyId || IsHost) selection = null;
@@ -92,9 +110,12 @@ internal static partial class Coop
         }
         if (Active && (!Room.InLobby || failure != null))
         {
-            Leave(failure ?? Room.Status);
+            // A Steam outage, a lost lobby or a lost host never ends a run in progress.
+            if (Stage > 0) ContinueSolo(failure ?? Room.Status);
+            else Leave(failure ?? Room.Status);
             return;
         }
+        if (Active && runHost != 0 && Room.Host != runHost) HostChanged(runHost);
         // The host may have started again before Steam delivered the lobby update.
         if (Active && (!Room.Running || Room.Round != round))
         {
@@ -131,7 +152,11 @@ internal static partial class Coop
         }
         if (!InStage)
         {
-            if (Time.unscaledTime > loadDeadline) { Fail("Stage synchronization timed out."); return; }
+            if (Time.unscaledTime > loadDeadline)
+            {
+                Fail(rejoining ? "The host stopped responding." : "Stage synchronization timed out.");
+                return;
+            }
             if (waitingForScene && GameManager.Instance && GameManager.Instance.inited &&
                 !MapGenerationController.isGenerating && !LoadingScreen.isLoading &&
                 GameManager.Instance.player && GameManager.Instance.player.inited)
@@ -149,6 +174,11 @@ internal static partial class Coop
                 Time.timeScale = 0;
             }
             if (sceneReady && !IsHost && RequestDue()) SendHost(StageReady, w => w.Write(signature));
+            return;
+        }
+        if (!IsHost && Time.unscaledTime - hostHeard > HostSilence)
+        {
+            LoseHost();
             return;
         }
         TickPlayers();
@@ -206,6 +236,8 @@ internal static partial class Coop
         if (!selection || seed <= 0 || tier is < 0 or > 10) throw new InvalidDataException();
         var data = DataManager.Instance.GetMap((Assets.Scripts._Data.MapsAndStages.EMap)map);
         if (!data) throw new InvalidDataException("Map unavailable.");
+        liveMap = map;
+        liveTier = tier;
         var config = selection!.runConfig;
         config.mapData = data;
         config.mapTierIndex = tier;
@@ -222,7 +254,8 @@ internal static partial class Coop
         ClearStage();
         Stage++;
         Seed = seed;
-        if (IsHost) run.Load(seed, final);
+        // Guests record the path too, in case they have to take over the run.
+        run.Load(seed, final);
         nextRequest = 0;
         loadDeadline = Time.unscaledTime + 120;
         Notice = $"Loading stage {Stage}...";
@@ -234,14 +267,14 @@ internal static partial class Coop
         switch (run.Ready(peer, stage, fingerprint, out var next))
         {
             case RunSync.Reply.Advance:
-                Room.Send(peer, Encode(stage, Advance, w => { w.Write(next.Final); w.Write(next.Seed); }), true);
+                SendTo(peer, Encode(stage, Advance, w => { w.Write(next.Final); w.Write(next.Seed); }), true);
                 break;
             case RunSync.Reply.Mismatch:
-                Room.Send(peer, Encode(MapMismatch, _ => { }), true);
+                SendTo(peer, Encode(MapMismatch, _ => { }), true);
                 Log($"Guest map mismatch on stage {Stage}.");
                 break;
             case RunSync.Reply.Resume:
-                if (!Room.Send(peer, Encode(Resume, w => { w.Write(MyTime.stageTimer); w.Write(MyTime.runTimer); }), true)) return;
+                if (!SendResume(peer)) return;
                 run.Admit(peer);
                 hadTeammates = true;
                 LootHooks.SendManifest(peer);
@@ -249,8 +282,15 @@ internal static partial class Coop
                 Enemies.RefreshSpawns();
                 Log($"Guest synchronized on stage {Stage}.");
                 break;
+            case RunSync.Reply.AlreadyPlaying:
+                // A guest that lost contact asks again; it already has the world.
+                SendResume(peer);
+                break;
         }
     }
+
+    static bool SendResume(ulong peer) =>
+        SendTo(peer, Encode(Resume, w => { w.Write(MyTime.stageTimer); w.Write(MyTime.runTimer); }), true);
 
     internal static void SceneStarted()
     {
@@ -261,6 +301,7 @@ internal static partial class Coop
     {
         ReleaseClock();
         InStage = true;
+        hostHeard = Time.unscaledTime;
         Notice = "";
         // Keep world generation deterministic but don't couple the four local rolls.
         var personalSeed = unchecked(Seed ^ (int)Self);
@@ -296,7 +337,7 @@ internal static partial class Coop
     static void ClearStage(bool newRun = false)
     {
         ReleaseClock();
-        InStage = sceneReady = waitingForScene = false;
+        InStage = sceneReady = waitingForScene = rejoining = false;
         Enemies.Clear();
         ClearPlayers(newRun);
         LootHooks.Clear();
@@ -306,7 +347,8 @@ internal static partial class Coop
     {
         Active = false;
         ClearStage(newRun: true);
-        ending = hadTeammates = false;
+        ending = hadTeammates = hosting = false;
+        runHost = 0;
         returnAt = 0;
         Stage = Seed = liveMap = liveTier = 0;
         signature = round = 0;
@@ -357,6 +399,111 @@ internal static partial class Coop
         if (back) RequestMenu();
     }
 
+    internal static void Announce(string title, string body = "", float seconds = 8)
+    {
+        toastTitle = title;
+        toastBody = body;
+        toastUntil = Time.unscaledTime + seconds;
+        Log(body.Length == 0 ? title : $"{title} {body.Replace('\n', ' ')}");
+    }
+
+    // Keep the current scene: no menu load, no stage reload. A guest's mirrored
+    // enemies become ordinary local enemies, so its world keeps running too.
+    static void ContinueSolo(string reason)
+    {
+        bool wasDead = Dead && !ending;
+        bool hadOthers = hadTeammates || BotOnline || !hosting;
+        foreach (ulong id in run) hadOthers |= id != Self;
+        Log($"Run continues solo on stage {Stage} ({reason}).");
+        if (!IsHost && Room.InLobby) SendHost(Retired, _ => { });
+        StopBot();
+        if (Active) Isolation.End();
+        Enemies.Adopt();
+        ResetRun();
+        LobbyBackground(false);
+        Room.Leave();
+        Notice = reason;
+        Announce(hadOthers ? "CONNECTION LOST • PLAYING SOLO" : "CONNECTION LOST",
+            (hadOthers ? "The other players were disconnected. " : "") +
+            $"Your run continues.\n{reason}", 10);
+        // A dead host was spectating. Without teammates the run ends normally.
+        if (wasDead && GameManager.Instance) GameManager.Instance.OnDied();
+    }
+
+    static void LoseHost()
+    {
+        Log($"No packets from the host for {HostSilence:0}s on stage {Stage}.");
+        StopSpectating();
+        InStage = false;
+        rejoining = true;
+        nextRequest = 0;
+        loadDeadline = Time.unscaledTime + HostWait;
+        heldScale = Time.timeScale;
+        Time.timeScale = 0;
+        Announce("HOST NOT RESPONDING", $"Game paused. Waiting for the host or a new host (up to {HostWait:0}s).\n" +
+            "If nobody takes over, you keep playing solo.", HostWait);
+    }
+
+    static void Rejoined(string message)
+    {
+        rejoining = false;
+        ReleaseClock();
+        InStage = true;
+        hostHeard = Time.unscaledTime;
+        Notice = "";
+        Announce("CONNECTION RESTORED", message, 5);
+    }
+
+    // Steam handed the lobby to another member after the host left it.
+    static void HostChanged(ulong previous)
+    {
+        runHost = Room.Host;
+        hosting = IsHost;
+        StopSpectating();
+        run.Remove(previous);
+        RemovePlayer(previous);
+        if (Stage == 0)
+        {
+            Announce("HOST CHANGED", $"{NameOf(Room.Host)} is the new host.");
+            return;
+        }
+        if (IsHost)
+        {
+            if (sceneReady) TakeOver(previous);
+            else Fail("The host left while the stage was loading.");
+        }
+        else
+        {
+            // The old host's enemy ids mean nothing to the new host; it sends its own.
+            Enemies.DropReplicas();
+            hostHeard = Time.unscaledTime;
+            if (rejoining && sceneReady) Rejoined($"{NameOf(Room.Host)} is the new host. The run continues.");
+            else Announce("HOST CHANGED", $"{NameOf(Room.Host)} is the new host. The run continues.");
+        }
+    }
+
+    // This guest becomes the authority for the world it already has loaded.
+    static void TakeOver(ulong previous)
+    {
+        Log($"Taking over the run on stage {Stage} from {previous}.");
+        if (rejoining) { rejoining = false; ReleaseClock(); }
+        InStage = true;
+        Enemies.Adopt();
+        LootHooks.TakeOver();
+        run.Open(signature);
+        int admitted = 0;
+        foreach (ulong id in Room.Members)
+        {
+            if (id == Self || id == previous || !(targets.ContainsKey(id) || dead.Contains(id))) continue;
+            run.Admit(id);
+            SendResume(id);
+            admitted++;
+        }
+        hadTeammates |= admitted > 0;
+        lastClock = 0;
+        Announce("YOU ARE NOW THE HOST", "The previous host disconnected. The run continues.");
+    }
+
     internal static void Shutdown()
     {
         if (Room == null) return;
@@ -386,11 +533,11 @@ internal static partial class Coop
     {
         if (!Active || !IsHost) return;
         var bytes = Encode(kind, write);
-        foreach (var id in run) Room.Send(id, bytes, reliable);
+        foreach (var id in run) SendTo(id, bytes, reliable);
     }
 
     internal static void SendGuest(ulong id, byte kind, Action<BinaryWriter> write) =>
-        Room.Send(id, Encode(kind, write), true);
+        SendTo(id, Encode(kind, write), true);
 
     internal static void SendHost(byte kind, Action<BinaryWriter> write, bool reliable = true)
     {
@@ -400,18 +547,19 @@ internal static partial class Coop
     static void Receive(ulong peer, byte[] packet)
     {
         if (!Active || ending || !Room.Running || Room.Round != round || packet.Length < HeaderSize ||
-            !Room.Members.Contains(peer) || peer == Self || (!IsHost && peer != Host)) return;
+            !IsMember(peer) || peer == Self || (!IsHost && peer != Host)) return;
         try
         {
             using var reader = new BinaryReader(new MemoryStream(packet, false));
             if (reader.ReadUInt32() != round) return;
             int packetStage = reader.ReadInt32();
             byte kind = reader.ReadByte();
+            if (!IsHost) hostHeard = Time.unscaledTime;
             if (IsHost)
             {
                 if (kind == Selected && packetStage == 0 && Stage > 0 && !run.Playing(peer))
                 {
-                    Room.Send(peer, Encode(0, BeginMap, w =>
+                    SendTo(peer, Encode(0, BeginMap, w =>
                     {
                         w.Write(liveMap); w.Write(liveTier); w.Write(run.FirstSeed);
                     }), true);
@@ -426,6 +574,7 @@ internal static partial class Coop
                 {
                     run.Remove(peer);
                     RemovePlayer(peer);
+                    Announce($"{NameOf(peer)} left the run.");
                     Broadcast(Retired, w => w.Write(peer));
                     return;
                 }
@@ -443,11 +592,12 @@ internal static partial class Coop
                 case Resume when !IsHost && sceneReady && !InStage:
                     MyTime.stageTimer = reader.ReadSingle();
                     MyTime.runTimer = reader.ReadSingle();
-                    OpenStage();
+                    if (rejoining) Rejoined("Back in sync with the host.");
+                    else OpenStage();
                     break;
                 case Advance when !IsHost && sceneReady:
                     bool final = reader.ReadBoolean();
-                    PrepareStage(reader.ReadInt32());
+                    PrepareStage(reader.ReadInt32(), final);
                     launching = true;
                     try { if (final) MapController.LoadFinalStage(); else MapController.LoadNextStage(); }
                     finally { launching = false; }
@@ -509,6 +659,6 @@ internal static partial class Coop
     internal static void NotifyRemoval(ulong id, bool ban)
     {
         if (Active && IsHost && id != Self)
-            Room.Send(id, Encode(Removal, w => w.Write(ban ? (byte)2 : (byte)1)), true);
+            SendTo(id, Encode(Removal, w => w.Write(ban ? (byte)2 : (byte)1)), true);
     }
 }

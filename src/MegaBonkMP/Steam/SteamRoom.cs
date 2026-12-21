@@ -29,6 +29,11 @@ internal sealed class SteamRoom : IDisposable
     private ulong[] members = Array.Empty<ulong>();
     private string version = "", published = "", posted = "";
     internal string? Ejected;
+    // Whether this player can become the run's host if Steam hands it the lobby.
+    internal Func<bool>? CanTakeOver;
+    // A lobby we could not leave while Steam was offline. Leave it once back
+    // online so Steam passes ownership to a guest who can continue the run.
+    private ulong orphan;
 
     public SteamRoom(Action<string> log) => this.log = log ?? throw new ArgumentNullException(nameof(log));
     public event Action<ulong, byte[]>? Packet;
@@ -74,6 +79,11 @@ internal sealed class SteamRoom : IDisposable
                 }
             }
             if (!steam.Online) throw new InvalidOperationException("Disconnected from Steam.");
+            if (orphan != 0)
+            {
+                if (orphan != lobby) SteamAPI_ISteamMatchmaking_LeaveLobby(MM, orphan);
+                orphan = 0;
+            }
             if (steam.Pump(pending, target, out ulong invite, out ulong entered, out string? error))
             {
                 pending = 0;
@@ -100,10 +110,12 @@ internal sealed class SteamRoom : IDisposable
             if (links == null) return;
             if (!IsHost)
             {
+                // During a run, Coop decides when a silent host is gone; Steam may
+                // still hand the lobby to another guest within this window.
                 if (links.Verified(Host)) connectUntil = 0;
-                else if (connectUntil == 0 && !Running) connectUntil = Environment.TickCount64 + 30000;
+                else if (connectUntil == 0) connectUntil = Environment.TickCount64 + (Running ? 60000 : 30000);
                 else if (Environment.TickCount64 >= connectUntil)
-                    End(connectUntil == 0 ? "Lost connection to the host." : "Host connection timed out.");
+                    End(Running ? "Lost connection to the host." : "Host connection timed out.");
             }
             if (Listed && IsHost) ServerList.Pulse(lobby, this);
         }
@@ -150,7 +162,9 @@ internal sealed class SteamRoom : IDisposable
         lobby = id;
         Host = SteamAPI_ISteamMatchmaking_GetLobbyOwner(MM, lobby);
         if (Host == 0 || created != IsHost) { End("Lobby host unavailable."); return; }
-        version = $"{Protocol}:{steam!.Build}:{Host}";
+        // The suffix names the lobby's first host and survives host migration.
+        string expected = $"{Protocol}:{steam!.Build}:";
+        version = created ? expected + Host : Data(VersionKey);
         if (created)
         {
             if (!SetData(VersionKey, version) || !SetData(PhaseKey, cycle.OpenPhase))
@@ -162,7 +176,7 @@ internal sealed class SteamRoom : IDisposable
         else
         {
             string phase = Data(PhaseKey);
-            if (Data(VersionKey) != version)
+            if (!version.StartsWith(expected, StringComparison.Ordinal) || version.Length == expected.Length)
             {
                 End("Game or mod versions don't match.");
                 return;
@@ -265,7 +279,8 @@ internal sealed class SteamRoom : IDisposable
     private void Refresh()
     {
         nextRefresh = Environment.TickCount64 + 250;
-        if (SteamAPI_ISteamMatchmaking_GetLobbyOwner(MM, lobby) != Host)
+        ulong owner = SteamAPI_ISteamMatchmaking_GetLobbyOwner(MM, lobby);
+        if (owner != Host && !Migrate(owner))
         {
             End("The host left the lobby.");
             return;
@@ -300,6 +315,9 @@ internal sealed class SteamRoom : IDisposable
         }
         if (!roster.Contains(Self) || !roster.Contains(Host))
         {
+            // Steam may list the departure before the new owner. Coop's own
+            // host timeout still ends the run if no one takes over.
+            if (Running && roster.Contains(Self)) return;
             End("You or the host left the lobby.");
             return;
         }
@@ -335,6 +353,27 @@ internal sealed class SteamRoom : IDisposable
         Status = !IsHost ? "Waiting for the host to start."
             : Listed ? "Public game. Start anytime."
             : "Private lobby. Invite friends or start now.";
+    }
+
+    // Steam picks the next owner when the host leaves. Follow it, or refuse to
+    // own a run this game can't host so Steam hands it to the next member.
+    private bool Migrate(ulong owner)
+    {
+        if (owner == 0 || (owner == Self && Running && CanTakeOver?.Invoke() != true)) return false;
+        log($"Lobby host changed from {Host} to {owner}.");
+        Host = owner;
+        connectUntil = 0;
+        ready.Clear();
+        localReady = false;
+        published = "";
+        if (owner == Self)
+        {
+            rules.Clear();
+            posted = "";
+            Listed = wantPublic = false;
+            if (!Running) Status = "Private lobby. Invite friends or start now.";
+        }
+        return true;
     }
 
     public bool Send(ulong peer, byte[] data, bool reliable)
@@ -391,6 +430,7 @@ internal sealed class SteamRoom : IDisposable
 
     private void Disconnect()
     {
+        if (InLobby) orphan = lobby;
         End(Status);
         steam?.Dispose();
         steam = null;

@@ -1,4 +1,4 @@
-MegaBonk MP v1.07 | Experimental Steam co-op for 2-4 players
+MegaBonk MP v1.09 | Experimental Steam co-op for 2-4 players
 Mod by HidDeN
 
 Thank you for trying MegaBonk MP! I hope you and your friends enjoy the
@@ -66,10 +66,14 @@ HOST AND JOIN A RUN
 LOCAL PLAYER TEST
 
 Host: press F7 or use Esc > ADD BOT in the lobby or during a run.
-Test Player [BOT] uses your character model and walks the stage on its own.
-Press F7 again to remove it. Only the host sees it. It cannot fight,
-collect loot or occupy a Steam slot. Public counts show real players only.
-This does not test a remote PC or an actual Steam invite.
+Test Player [BOT] is a protocol guest. It joins like a guest (Selected,
+StageReady, Resume) and sends a guest's packets (position, hits, reward
+screen, death, leaving) through a local Steam socket pair into the same
+handler real guests reach. It uses your character model and starting
+weapon, and enemies chase it. Every 30 s the log lists the packets sent
+and received. Press F7 again to remove it. Only the host sees it. It does
+not collect loot or occupy a Steam slot. It tests the host's side only,
+not a guest's game, a remote PC or an actual Steam invite.
 
 DURING A RUN
 

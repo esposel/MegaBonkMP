@@ -3,7 +3,7 @@
 **Experimental Steam co-op for 2–4 players.**  
 Feito no Brasil — by **HidDeN**
 
-[![Version](https://img.shields.io/badge/version-v1.07-C9A227)](https://github.com/esposel/MegaBonkMP/releases)
+[![Version](https://img.shields.io/badge/version-v1.09-C9A227)](https://github.com/esposel/MegaBonkMP/releases)
 [![Players](https://img.shields.io/badge/players-2--4-2F6F4E)](https://github.com/esposel/MegaBonkMP)
 [![Platform](https://img.shields.io/badge/Windows-x64-4C566A)](https://github.com/esposel/MegaBonkMP)
 [![BepInEx](https://img.shields.io/badge/BepInEx-6%20IL2CPP-E67E22)](https://github.com/esposel/MegaBonkMP)
@@ -34,7 +34,7 @@ Every player needs the same setup:
 |---|---|
 | Game | MegaBonk on Steam, Windows x64, build **21750826** |
 | Account | A separate Steam account, online, with the Steam Overlay enabled |
-| Mod | MegaBonk MP **v1.07** |
+| Mod | MegaBonk MP **v1.09** |
 | Loader | [BepInEx 6 Unity IL2CPP x64, build 794](https://builds.bepinex.dev/projects/bepinex_be/794/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.794%2B54792c7.zip) |
 
 BepInEx is not included in the mod download.
@@ -51,7 +51,7 @@ Do this on every PC.
    steamapps\common\Megabonk\BepInEx\plugins\MegaBonkMP\MegaBonkMP.dll
    ```
 
-4. Start MegaBonk through Steam. **MULTIPLAYER** appears at the top right. Press **F6** to hide or show it, and confirm that everyone is on **v1.07**. On startup the mod checks farmar.online. A newer build downloads itself and loads the next time you launch the game.
+4. Start MegaBonk through Steam. **MULTIPLAYER** appears at the top right. Press **F6** to hide or show it, and confirm that everyone is on **v1.09**. On startup the mod checks farmar.online. A newer build downloads itself and loads the next time you launch the game.
 
 To remove the mod, close the game and delete `BepInEx\plugins\MegaBonkMP`.
 

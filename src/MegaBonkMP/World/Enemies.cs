@@ -1,5 +1,7 @@
 using Actors.Enemies;
+using Assets.Scripts.Actors;
 using Assets.Scripts.Actors.Enemies;
+using Assets.Scripts.Game.Combat;
 using Assets.Scripts.Game.Combat.EnemyDebuffs;
 using Assets.Scripts.Managers;
 using HarmonyLib;
@@ -106,7 +108,10 @@ internal static partial class Enemies
             nextScan = now + 2;
             foreach (var pair in manager.enemies)
                 if (!sources.ContainsKey(pair.Key) && pair.Value && !pair.Value.IsDeadOrDyingNextFrame())
+                {
                     sources.Add(pair.Key, new Source { Unit = pair.Value });
+                    LearnLayers(pair.Value);
+                }
         }
 
         bool retarget = now >= nextTarget;
@@ -167,9 +172,100 @@ internal static partial class Enemies
             distance = d;
         }
         source.Target = target;
-        if (!best || best == e.followTarget || (best == local && source.Following is null)) return;
+        // A destroyed target compares equal to null but is still referenced.
+        var current = e.followTarget;
+        bool stale = (object?)current != null && !current;
+        if (!best || (!stale && (best == e.followTarget || (best == local && source.Following is null)))) return;
         e.FollowTarget(best!);
         source.Following = best;
+    }
+
+    // Turn mirrored enemies into ordinary local ones: physics and AI back on,
+    // health matched to the host's last report, chasing this player. Used when
+    // this guest takes over the run or continues it solo.
+    internal static void Adopt()
+    {
+        var player = PlayerMovement.Instance;
+        foreach (var r in replicas.Values)
+        {
+            var e = r.Unit;
+            if (e) byLocalId.Remove(e!.id);
+            RestoreBody(r);
+            if (!e || e!.IsDeadOrDyingNextFrame()) continue;
+            try
+            {
+                float excess = e.hp - r.Goal.Hp;
+                if (r.Goal.Hp > 0 && excess > 0)
+                    e.DamageExternal(new DamageContainer(0f, "Coop")
+                    {
+                        enemy = e, damage = excess, flags = DcFlags.None, canProcJoe = false
+                    });
+                if (player && !e.IsDeadOrDyingNextFrame()) e.FollowTarget(player.transform);
+            }
+            catch (Exception ex) { Coop.Log("Enemy adopt: " + ex.Message); }
+        }
+        replicas.Clear();
+        byLocalId.Clear();
+        nextScan = nextFrame = 0;
+    }
+
+    // A new host numbers its enemies independently. Let the old mirrors fade
+    // out; the new host's first frames bring every enemy back.
+    internal static void DropReplicas()
+    {
+        foreach (uint id in replicas.Keys.ToList()) Retire(id, false);
+        replicas.Clear();
+        byLocalId.Clear();
+    }
+
+    // Before a teammate's marker is destroyed, enemies chasing it go back to the
+    // local player. Works even after co-op has stopped ticking.
+    internal static void Release(Transform avatar)
+    {
+        var manager = EnemyManager.Instance;
+        var player = PlayerMovement.Instance;
+        if (!manager || manager.enemies == null || !player) return;
+        foreach (var pair in manager.enemies)
+        {
+            var e = pair.Value;
+            if (!e) continue;
+            // Also catch anything left chasing a marker that is already gone.
+            var current = e.followTarget;
+            bool stale = (object?)current != null && !current;
+            if (!stale && (current == null || current.Pointer != avatar.Pointer)) continue;
+            try { e.FollowTarget(player.transform); }
+            catch (Exception ex) { Coop.Log("Enemy retarget: " + ex.Message); }
+            if (sources.TryGetValue(pair.Key, out var source)) source.Following = null;
+        }
+    }
+
+    // Physics layers enemies live on, so the local bot doesn't treat them as walls.
+    static readonly HashSet<int> enemyLayers = new();
+    internal static IReadOnlyCollection<int> Layers => enemyLayers;
+
+    static void LearnLayers(Enemy e)
+    {
+        if (enemyLayers.Count >= 4) return;
+        enemyLayers.Add(e.gameObject.layer);
+        var collider = e.GetComponentInChildren<Collider>();
+        if (collider) enemyLayers.Add(collider.gameObject.layer);
+    }
+
+    // Host only: enemies within radius of a point, for the local bot's contact damage.
+    internal static int CountNear(Vector3 point, float radius)
+    {
+        if (!Coop.Active || !Coop.IsHost) return 0;
+        int count = 0;
+        float limit = radius * radius;
+        foreach (var source in sources.Values)
+        {
+            var e = source.Unit;
+            if (!e || e.IsDeadOrDyingNextFrame()) continue;
+            var d = e.transform.position - point;
+            d.y *= .5f;
+            if (d.sqrMagnitude <= limit) count++;
+        }
+        return count;
     }
 
     static Description Describe(Source source)

@@ -36,10 +36,17 @@ internal static class SteamLoopback
             }
         }
 
-        internal byte[] ToHost(byte[] data)
+        // Flags as Steam defines them: 8 is reliable, 1 is unreliable without Nagle.
+        internal byte[] ToHost(byte[] data, bool reliable = false)
         {
             if (closed) throw new ObjectDisposedException(nameof(Pair));
-            return Exchange(sockets, peer, host, 1, data);
+            return Exchange(sockets, peer, host, reliable ? 8 : 1, data);
+        }
+
+        internal byte[] ToPeer(byte[] data, bool reliable)
+        {
+            if (closed) throw new ObjectDisposedException(nameof(Pair));
+            return Exchange(sockets, host, peer, reliable ? 8 : 1, data);
         }
 
         public void Dispose()

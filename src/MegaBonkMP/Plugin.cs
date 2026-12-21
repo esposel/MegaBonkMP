@@ -10,7 +10,7 @@ namespace MegaBonkMP;
 [BepInPlugin("br.megabonk.coop", "MegaBonk MP", Plugin.ModVersion)]
 public sealed class Plugin : BasePlugin
 {
-    internal const string ModVersion = "1.07";
+    internal const string ModVersion = "1.09";
     const string Binary = "4350A7AE25BA7AEC35677C213FDCEABBB638676BB00AB59131D7D9C37B6E3D9E";
     const string Metadata = "17B506A77616B943B414B9A42D35E3ACBDAF71EEC5DC6C470FC4DA338010D550";
     readonly Harmony patches = new("br.megabonk.coop");
@@ -184,10 +184,13 @@ public sealed class CoopBehaviour : MonoBehaviour
 
     void OnGUI()
     {
-        if (stopped || (!inMenu && !Coop.Active)) return;
+        if (stopped) return;
         var previousMatrix = GUI.matrix;
         try
         {
+            // Shown in and out of co-op: it also reports the host going solo.
+            if (Coop.ToastVisible) LobbyPanel.DrawToast(Coop.ToastTitle, Coop.ToastBody);
+            if (!inMenu && !Coop.Active) return;
             if (Coop.Active) Coop.DrawPlayers();
             if (Coop.InStage)
             {

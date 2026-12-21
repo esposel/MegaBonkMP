@@ -69,6 +69,24 @@ internal static class LobbyPanel
         finally { GUI.color = previous; }
     }
 
+    internal static void DrawToast(string title, string body)
+    {
+        if (!Paint) return;
+        var previous = GUI.color;
+        try
+        {
+            int h = body.Length == 0 ? 30 : 84;
+            int x = (Screen.width - Width) / 2, y = (int)(Screen.height * .12f);
+            Fill(x, y, Width, h, Ink);
+            Fill(x + 2, y + 2, Width - 4, h - 4, Metal);
+            Fill(x + 4, y + 4, Width - 8, h - 8, Slate);
+            Fill(x + 5, y + 5, Width - 10, 21, Pine);
+            Text(x + 10, y + 4, Width - 20, 22, title, Gold, 13, true);
+            if (body.Length != 0) Text(x + 10, y + 28, Width - 20, h - 32, body, Paper, 13);
+        }
+        finally { GUI.color = previous; }
+    }
+
     internal static void DrawSpectator()
     {
         if (!Paint) return;

@@ -43,6 +43,23 @@ internal static class LootHooks
         deathRewardDepth = moneyDepth = 0;
     }
 
+    // A guest taking over the run republishes the chests it still has, with the
+    // old host's ids, and numbers new drops far past anything already sent.
+    internal static void TakeOver()
+    {
+        manifest.Clear();
+        uint top = next;
+        foreach (var chest in Object.FindObjectsOfType<InteractableChest>())
+        {
+            if (!chest || !chestIds.TryGetValue(chest.GetInstanceID(), out uint id)) continue;
+            manifest.Add(new Chest(id, chest.transform.position, chest.chestType, chest.transform.eulerAngles.y));
+            top = Math.Max(top, id);
+        }
+        unassigned = null;
+        next = top + 1_000_000;
+        manifestComplete = true;
+    }
+
     static void WriteSpawn(BinaryWriter w, uint id, Vector3 p)
     {
         w.Write(id);

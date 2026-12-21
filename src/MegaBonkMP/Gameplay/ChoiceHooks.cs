@@ -78,7 +78,10 @@ internal static class ChoiceHooks
     private static bool AllowPause() => !Coop.Active;
 
     [HarmonyPrefix, HarmonyPatch(typeof(MyTime), nameof(MyTime.SetTimeScale))]
-    private static bool AllowScale(float __0) => !Choosing || __0 > 0f;
+    // No reward-screen freeze in co-op, and no death slow motion once this
+    // player is down: the host's world is everyone's world.
+    private static bool AllowScale(float __0) =>
+        (!Choosing || __0 > 0f) && !(Coop.Active && Coop.InStage && Coop.Dead && !Coop.Ending && __0 < .99f);
 
     [HarmonyPostfix, HarmonyPatch(typeof(WindowManager), nameof(WindowManager.RefreshCursor))]
     private static void UnlockCursor()

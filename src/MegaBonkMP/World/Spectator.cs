@@ -57,7 +57,7 @@ internal static partial class Coop
         ulong first = 0, last = 0, before = 0, after = 0;
         bool found = false;
         float cutoff = Time.unscaledTime - 2;
-        foreach (ulong id in Room.Members)
+        foreach (ulong id in Everyone)
         {
             if (id == Self || dead.Contains(id) || (IsHost && !run.Playing(id)) ||
                 !targets.TryGetValue(id, out var pose) || pose.Arrived < cutoff ||
@@ -94,7 +94,7 @@ internal static partial class Coop
         if (changed)
         {
             Watching = id;
-            WatchingName = Room.Name(id);
+            WatchingName = NameOf(id);
         }
         var pose = targets[id];
         var view = pose.CameraView;

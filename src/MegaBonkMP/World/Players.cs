@@ -46,7 +46,7 @@ internal static partial class Coop
     {
         StopSpectating();
         ClearBotAvatar();
-        foreach (var avatar in avatars.Values) if (avatar) Object.Destroy(avatar.gameObject);
+        foreach (var avatar in avatars.Values) DestroyAvatar(avatar);
         avatars.Clear();
         targets.Clear();
         if (newRun)
@@ -55,6 +55,7 @@ internal static partial class Coop
             crossing.Clear();
         }
         choices.Clear();
+        timeWarned = false;
         serial = 0;
         nextPosition = 0;
     }
@@ -78,7 +79,7 @@ internal static partial class Coop
 
     static void SendPlayerState(ulong peer)
     {
-        foreach (var id in Room.Members)
+        foreach (var id in Everyone)
         {
             if (id == peer) continue;
             if (dead.Contains(id)) SendGuest(peer, Death, w => w.Write(id));
@@ -86,10 +87,19 @@ internal static partial class Coop
         }
     }
 
+    // Enemies chasing a marker that is about to disappear would keep a dead
+    // Transform and throw every physics step. Point them back at the local player.
+    static void DestroyAvatar(Transform? avatar)
+    {
+        if (!avatar) return;
+        Enemies.Release(avatar!);
+        Object.Destroy(avatar!.gameObject);
+    }
+
     static void RemovePlayer(ulong id)
     {
         crossing.Remove(id);
-        if (avatars.Remove(id, out var avatar) && avatar) Object.Destroy(avatar.gameObject);
+        if (avatars.Remove(id, out var avatar)) DestroyAvatar(avatar);
         targets.Remove(id);
         choices.Set(id, false, 0);
         dead.Remove(id);
@@ -101,25 +111,27 @@ internal static partial class Coop
     {
         crossing.Clear();
         foreach (ulong id in run)
-            if (!dead.Contains(id) && Room.Linked(id)) crossing.Add(id);
+            if (!dead.Contains(id) && IsLinked(id)) crossing.Add(id);
     }
 
     static void TickPlayers()
     {
+        KeepTimeRunning();
         if (IsHost)
         {
             if (crossing.Count != 0)
             {
                 if (Time.unscaledTime > loadDeadline) crossing.Clear();
-                else crossing.RemoveWhere(id => run.Playing(id) || !Room.Linked(id));
+                else crossing.RemoveWhere(id => run.Playing(id) || !IsLinked(id));
             }
             bool alive = !Dead || crossing.Count > 0;
             foreach (var id in run)
             {
-                if (!Room.Linked(id))
+                if (!IsLinked(id))
                 {
                     run.Remove(id);
                     RemovePlayer(id);
+                    Announce($"{NameOf(id)} disconnected.", "The run continues without them.");
                 }
                 else if (!dead.Contains(id)) alive = true;
             }
@@ -129,7 +141,7 @@ internal static partial class Coop
         else
         {
             foreach (var id in targets.Keys)
-                if (!Room.Members.Contains(id)) RemovePlayer(id);
+                if (!IsMember(id)) RemovePlayer(id);
         }
         var player = MyPlayer.Instance;
         if (!Dead && player && player.inited && Time.unscaledTime >= nextPosition)
@@ -146,11 +158,31 @@ internal static partial class Coop
         {
             if (!avatars.TryGetValue(id, out var t) || !t)
             {
-                t = avatars[id] = CreateAvatar(Room.Name(id), id == Host ? Color.yellow : Color.cyan, pose.Position);
+                // The bot gets the cloned character model; other guests the marker.
+                t = avatars[id] = id == BotPeer ? (botAvatar = CreateBotBody(pose.Position))
+                    : CreateAvatar(Room.Name(id), id == Host ? Color.yellow : Color.cyan, pose.Position);
             }
             t.gameObject.SetActive(!dead.Contains(id));
             MoveAvatar(t, pose);
         }
+    }
+
+    // The game's death sequence slows time and finishes it in GameManager.OnDied,
+    // which co-op skips. The host simulates the shared world, so a dead player's
+    // game must keep running for teammates and the spectator view.
+    static bool timeWarned;
+
+    static void KeepTimeRunning()
+    {
+        if (!Dead || ending || heldScale != null || Time.timeScale >= .99f) return;
+        if (!timeWarned)
+        {
+            timeWarned = true;
+            Log($"Dead player: time scale {Time.timeScale:0.##} restored to 1 so the stage keeps running.");
+        }
+        try { Assets.Scripts.Utility.MyTime.SetTimeScale(1f, 0f); }
+        catch (Exception ex) { Log("Time scale restore: " + ex.Message); }
+        Time.timeScale = 1;
     }
 
     static Transform CreateAvatar(string name, Color color, Vector3 position)
@@ -166,20 +198,19 @@ internal static partial class Coop
     static void MoveAvatar(Transform avatar, Pose pose)
     {
         avatar.position = Vector3.Lerp(avatar.position, pose.Position, Time.unscaledDeltaTime * 18);
-        avatar.rotation = Quaternion.Euler(0, pose.Yaw, 0);
+        avatar.rotation = Quaternion.Slerp(avatar.rotation, Quaternion.Euler(0, pose.Yaw, 0), Time.unscaledDeltaTime * 14);
     }
 
     internal static void DrawPlayers()
     {
-        if (!InStage || (avatars.Count == 0 && !botAvatar)) return;
+        if (!InStage || avatars.Count == 0) return;
         var camera = Camera.main;
         if (!camera) return;
-        if (botAvatar) DrawTag(camera, botAvatar!, BotName, $"{botPose.Health}%");
         foreach (var (id, avatar) in avatars)
         {
             if (!avatar || dead.Contains(id) || id == Watching) continue;
             string status = choices.Open(id) ? "Choosing" : $"{targets[id].Health}%";
-            DrawTag(camera, avatar, Room.Name(id), status);
+            DrawTag(camera, avatar, NameOf(id), status);
         }
     }
 
@@ -205,7 +236,7 @@ internal static partial class Coop
             if (id != Self && id != Host) RemovePlayer(id);
             return;
         }
-        if (IsHost ? id != peer : !Room.Members.Contains(id)) return;
+        if (IsHost ? id != peer : !IsMember(id)) return;
         if (id == Self || dead.Contains(id)) return;
         switch (kind)
         {
